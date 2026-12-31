@@ -12,7 +12,7 @@ Original implementation by Marwan's AORM series. Inspired by the general idea of
 - 👻 Demo mode without camera: animated silhouette so the page always works.
 - 🪟 X-ray windows: add, drag, resize from corner, duplicate (⧉), delete (✕), double-click to spawn.
 - 🤏 Pinch-hold gesture: pinch and hold, then drag to create a window, or pinch inside a window to move it.
-- ☠️ Vector-drawn skull (cranium, eye sockets, nasal cavity, teeth, opening jaw) aligned to your face, clipped inside windows only.
+- ☠️ Photographic generated skull X-ray assets (front + side profile, skull-front.webp / skull-side.webp) composited with screen blend, yaw crossfade to profile, jaw split articulation, over inverted radiograph-film windows; realistic tapered hand bones with carpals, clipped inside windows only.
 - 🦴 Hand skeleton bones along tracked landmarks, clipped inside windows.
 - 📐 Ruler borders, corner brackets, live telemetry per window: yaw/pitch/roll, approximate range, size, jaw %.
 - 🎛 Modes: **X-ray**, **Frame**, **Boxes**, **Smoke**, **Face** mesh, **Moon**, **Clones**, **Wall**.

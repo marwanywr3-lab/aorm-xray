@@ -56,7 +56,7 @@
 </div>
 
 <div id="hint">اقرص وثبّت ثم اسحب نافذة فوق وجهك أو يدك 🤏</div>
-<div id="status">AORM X-RAY v1.0 boot…</div>
+<div id="status">AORM X-RAY v1.2 boot…</div>
 
 <div id="preview">
   <video id="prevVideo" controls playsinline></video>
@@ -127,13 +127,14 @@ function processFace(lm){
   const faceW=Math.hypot(rEye.x-lEye.x,rEye.y-lEye.y)*2.1;
   const yaw=Math.max(-60,Math.min(60,(nose.x-eyeMid.x)/Math.max(faceW,1)*140));
   const pitch=Math.max(-45,Math.min(45,((nose.y-eyeMid.y)/Math.max(faceW,1)-0.32)*120));
-  const roll=Math.atan2(rEye.y-lEye.y,rEye.x-lEye.x)*180/Math.PI;
+  let roll=Math.atan2(rEye.y-lEye.y,rEye.x-lEye.x)*180/Math.PI;
+  while(roll>90)roll-=180; while(roll<-90)roll+=180; // mirrored eye order: upright head => roll~0
   const jaw=Math.max(0,Math.min(1,(loLip.y-upLip.y)/Math.max(faceW*0.16,1)));
   let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
   pts.forEach(p=>{minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
     minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);});
   face={pts,yaw,pitch,roll,jaw,box:{x:minX,y:minY,w:maxX-minX,h:maxY-minY},
-    center:{x:(minX+maxX)/2,y:(minY+maxY)/2},w:maxX-minX,h:maxY-minY};
+    center:{x:(minX+maxX)/2,y:(minY+maxY)/2},w:maxX-minX,h:maxY-minY,eyeMid,lEye,rEye,nose,chin,fore,upLip,loLip};
 }
 function processHands(list){
   hands=(list||[]).map(lm=>{const pts=lm.map(mapPt);
@@ -149,7 +150,7 @@ function demoState(t){
     pts.push({x:cx+Math.cos(a)*fw*0.42,y:cy+Math.sin(a)*fw*0.55});}
   face={pts,yaw:Math.sin(t*0.7)*28,pitch:Math.sin(t*1.1)*10,roll:Math.sin(t*0.5)*6,
     jaw:(Math.sin(t*2.2)+1)/2*0.7,box:{x:cx-fw*0.42,y:cy-fw*0.55,w:fw*0.84,h:fw*1.1},
-    center:{x:cx,y:cy},w:fw*0.84,h:fw*1.1};
+    center:{x:cx,y:cy},w:fw*0.84,h:fw*1.1,eyeMid:{x:cx,y:cy-fw*0.08},lEye:{x:cx-fw*0.18,y:cy-fw*0.08},rEye:{x:cx+fw*0.18,y:cy-fw*0.08},nose:{x:cx,y:cy+fw*0.08},chin:{x:cx,y:cy+fw*0.55},fore:{x:cx,y:cy-fw*0.55},upLip:{x:cx,y:cy+fw*0.32},loLip:{x:cx,y:cy+fw*0.36}};
   const hx=W*0.72+Math.sin(t*1.4)*40,hy=H*0.62+Math.cos(t*1.7)*30,s=fw*0.16;
   const hp=[[0,1.6],[-.5,1],[-.8,.5],[-1,0],[-1.1,-.5],[-.55,.2],[-.6,-.5],[-.62,-1.1],[-.62,-1.6],
     [-.18,.15],[-.18,-.6],[-.18,-1.25],[-.18,-1.8],[.2,.15],[.2,-.55],[.2,-1.15],[.2,-1.65],
@@ -194,6 +195,9 @@ $("btnCam").onclick=async()=>{
     $("hint").textContent="الكاميرا غير متاحة، وضع تجريبي: اسحب النافذة فوق الوجه 👻";}
 };
 
+/* photographic skull assets (generated for this project) */
+const skullFront=new Image(); skullFront.src="skull-front.webp";
+const skullSide=new Image(); skullSide.src="skull-side.webp";
 /* ---------- drawing ---------- */
 function log(m){$("status").textContent="> "+m;}
 function drawBackground(t){
@@ -223,55 +227,244 @@ function drawBackground(t){
       ctx.globalAlpha=0.35+0.6*Math.abs(Math.sin(t*2+i));ctx.fillRect(sx,sy,2,2);}
     ctx.globalAlpha=1;}
 }
-function bone(x1,y1,x2,y2,w){ctx.strokeStyle="rgba(245,243,255,.95)";ctx.lineWidth=w;
-  ctx.lineCap="round";ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
-  ctx.fillStyle="#fff";[ [x1,y1],[x2,y2] ].forEach(([x,y])=>{
-    ctx.beginPath();ctx.arc(x,y,w*0.85,0,7);ctx.fill();});}
+
+/* ---- realistic X-ray bones v1.2 ---- */
+function boneSeg(x1,y1,x2,y2,w){
+  const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,px=-uy,py=ux;
+  const g=ctx.createLinearGradient(x1+px*w,y1+py*w,x1-px*w,y1-py*w);
+  g.addColorStop(0,"rgba(120,95,180,.85)");g.addColorStop(.35,"rgba(245,242,255,.97)");
+  g.addColorStop(.65,"rgba(225,218,250,.95)");g.addColorStop(1,"rgba(105,82,165,.85)");
+  ctx.fillStyle=g;ctx.beginPath();
+  // tapered shaft with flared ends (epiphyses)
+  ctx.moveTo(x1+px*w*1.25,y1+py*w*1.25);
+  ctx.quadraticCurveTo(x1+dx*.5+px*w*.62,y1+dy*.5+py*w*.62,x2+px*w*1.15,y2+py*w*1.15);
+  ctx.quadraticCurveTo(x2+ux*w*.9,y2+uy*w*.9,x2-px*w*1.15,y2-py*w*1.15);
+  ctx.quadraticCurveTo(x1+dx*.5-px*w*.62,y1+dy*.5-py*w*.62,x1-px*w*1.25,y1-py*w*1.25);
+  ctx.quadraticCurveTo(x1-ux*w*.9,y1-uy*w*.9,x1+px*w*1.25,y1+py*w*1.25);
+  ctx.fill();
+  // joint knobs
+  [[x1,y1,1.18],[x2,y2,1.08]].forEach(([x,y,k])=>{
+    const rg=ctx.createRadialGradient(x-w*.3,y-w*.3,0,x,y,w*1.25*k);
+    rg.addColorStop(0,"rgba(255,255,255,.98)");rg.addColorStop(.7,"rgba(232,225,252,.95)");
+    rg.addColorStop(1,"rgba(140,115,200,.55)");
+    ctx.fillStyle=rg;ctx.beginPath();ctx.arc(x,y,w*k,0,7);ctx.fill();});
+  // medullary shading line
+  ctx.strokeStyle="rgba(110,88,175,.35)";ctx.lineWidth=Math.max(1,w*.22);ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(x1+dx*.18,y1+dy*.18);ctx.lineTo(x1+dx*.82,y1+dy*.82);ctx.stroke();
+}
 function drawHandSkeleton(h){
-  ctx.save();ctx.shadowColor="#a78bfa";ctx.shadowBlur=13;
-  const s=Math.max(3,Math.hypot(h.pts[0].x-h.pts[9].x,h.pts[0].y-h.pts[9].y)*0.045);
-  HAND_LINKS.forEach(([a,b])=>bone(h.pts[a].x,h.pts[a].y,h.pts[b].x,h.pts[b].y,s));
+  ctx.save();ctx.shadowColor="#a78bfa";ctx.shadowBlur=10;
+  const span=Math.hypot(h.pts[0].x-h.pts[9].x,h.pts[0].y-h.pts[9].y);
+  const w=Math.max(2.2,span*0.030);
+  // metacarpals + phalanges (thinner toward fingertips)
+  const chains=[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
+  chains.forEach((ch,ci)=>{
+    // metacarpal from wrist area to knuckle (except thumb chain starts at 1)
+    if(ci>0)boneSeg(h.pts[0].x+(h.pts[ch[0]].x-h.pts[0].x)*.28,
+      h.pts[0].y+(h.pts[ch[0]].y-h.pts[0].y)*.28,h.pts[ch[0]].x,h.pts[ch[0]].y,w*1.05);
+    for(let i=0;i<ch.length-1;i++){
+      const taper=1-i*0.16;
+      boneSeg(h.pts[ch[i]].x,h.pts[ch[i]].y,h.pts[ch[i+1]].x,h.pts[ch[i+1]].y,w*taper);}
+  });
+  // carpals cluster at wrist: 8 small irregular bones in two rows
+  const wx=h.pts[0].x,wy=h.pts[0].y;
+  const ax=h.pts[9].x-wx,ay=h.pts[9].y-wy,al=Math.hypot(ax,ay)||1,ux=ax/al,uy=ay/al,px=-uy,py=ux;
+  for(let r=0;r<2;r++)for(let c=0;c<4;c++){
+    const off=(c-1.5)*span*0.085,along=(r*0.10-0.02)*span;
+    const x=wx+px*off+ux*along,y=wy+py*off+uy*along,rr=w*(1.15+((r+c)%2)*0.25);
+    const rg=ctx.createRadialGradient(x-rr*.3,y-rr*.3,0,x,y,rr*1.3);
+    rg.addColorStop(0,"rgba(255,255,255,.97)");rg.addColorStop(1,"rgba(145,120,205,.6)");
+    ctx.fillStyle=rg;ctx.beginPath();
+    ctx.ellipse(x,y,rr*1.15,rr*0.9,Math.atan2(uy,ux)+c,0,7);ctx.fill();}
   ctx.restore();}
-function drawSkull(){
-  if(!face)return;const{cx,cy}={cx:face.center.x,cy:face.center.y};
-  const fw=face.w,fh=face.h,yawS=face.yaw/60;
-  ctx.save();ctx.translate(cx,cy);ctx.rotate(face.roll*Math.PI/180);
-  ctx.transform(1,0,yawS*0.22,1,0,0);
-  ctx.shadowColor="#c4b5fd";ctx.shadowBlur=22;
-  const boneFill="rgba(248,247,255,.93)",dark="rgba(24,14,52,.96)";
-  /* cranium */
-  ctx.fillStyle=boneFill;ctx.beginPath();
-  ctx.ellipse(yawS*fw*0.05,-fh*0.10,fw*0.40,fh*0.40,0,0,7);ctx.fill();
-  /* cheek / upper jaw block */
-  ctx.beginPath();ctx.ellipse(yawS*fw*0.06,fh*0.20,fw*0.30,fh*0.20,0,0,7);ctx.fill();
-  ctx.shadowBlur=0;
-  /* eye sockets */
-  ctx.fillStyle=dark;[-0.17,0.17].forEach(o=>{ctx.beginPath();
-    ctx.ellipse((o+yawS*0.05)*fw,-fh*0.05,fw*0.105,fh*0.095,0,0,7);ctx.fill();});
-  /* nasal cavity */
-  ctx.beginPath();const nx=yawS*fw*0.06;
-  ctx.moveTo(nx,fh*0.04);ctx.lineTo(nx-fw*0.055,fh*0.17);ctx.lineTo(nx+fw*0.055,fh*0.17);
+function drawSkullVector(){
+  if(!face)return;
+  const eyeMid=face.eyeMid||face.center;
+  const fw=face.w, fh=face.h, yawS=Math.max(-1,Math.min(1,face.yaw/55));
+  const pitchS=Math.max(-1,Math.min(1,face.pitch/40));
+  // skull width slightly narrower than face bbox; cranium rises above eye line
+  const SW=fw*0.92, SH=fh*1.04;
+  ctx.save();
+  ctx.translate(eyeMid.x,eyeMid.y);
+  ctx.rotate(face.roll*Math.PI/180);
+  ctx.transform(1-yawS*yawS*0.10,0,yawS*0.16,1,0,0);
+  ctx.scale(SW,SH); // unit space: x -0.5..0.5, y: eye line = 0, chin ~ +0.52, crown ~ -0.52
+  ctx.lineJoin="round";
+  const boneGrad=ctx.createLinearGradient(-0.45,-0.5,0.45,0.5);
+  boneGrad.addColorStop(0,"rgba(252,250,255,.97)");
+  boneGrad.addColorStop(.45,"rgba(238,233,252,.96)");
+  boneGrad.addColorStop(.8,"rgba(205,192,238,.94)");
+  boneGrad.addColorStop(1,"rgba(165,145,215,.92)");
+  const dark="rgba(16,8,38,.97)", mid="rgba(88,66,150,.55)";
+  ctx.shadowColor="#c4b5fd";ctx.shadowBlur=18;
+  /* cranial vault + face skeleton outline (anatomical proportions) */
+  ctx.fillStyle=boneGrad;ctx.beginPath();
+  ctx.moveTo(0,-0.52);
+  ctx.bezierCurveTo(0.30,-0.52,0.44,-0.36,0.445,-0.16);      // right parietal
+  ctx.bezierCurveTo(0.45,-0.04,0.42,0.03,0.40,0.08);        // temporal
+  ctx.bezierCurveTo(0.44,0.14,0.43,0.20,0.36,0.235);        // zygomatic bulge
+  ctx.bezierCurveTo(0.30,0.27,0.27,0.30,0.255,0.345);       // cheek to maxilla
+  ctx.lineTo(0.20,0.40);                                     // upper jaw side
+  ctx.lineTo(-0.20,0.40);
+  ctx.lineTo(-0.255,0.345);
+  ctx.bezierCurveTo(-0.27,0.30,-0.30,0.27,-0.36,0.235);
+  ctx.bezierCurveTo(-0.43,0.20,-0.44,0.14,-0.40,0.08);
+  ctx.bezierCurveTo(-0.42,0.03,-0.45,-0.04,-0.445,-0.16);
+  ctx.bezierCurveTo(-0.44,-0.36,-0.30,-0.52,0,-0.52);
   ctx.closePath();ctx.fill();
-  /* cracks */
-  ctx.strokeStyle="rgba(90,70,160,.55)";ctx.lineWidth=Math.max(1,fw*0.006);
-  ctx.beginPath();ctx.moveTo(-fw*0.2,-fh*0.38);ctx.lineTo(-fw*0.12,-fh*0.26);
-  ctx.lineTo(-fw*0.18,-fh*0.17);ctx.stroke();
-  /* upper teeth */
-  const teethY=fh*0.30,tw=fw*0.34;
-  ctx.fillStyle=boneFill;ctx.fillRect(nx-tw/2,teethY,tw,fh*0.075);
-  ctx.strokeStyle="rgba(90,70,160,.7)";ctx.lineWidth=1;
-  for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(nx-tw/2+tw*i/8,teethY);
-    ctx.lineTo(nx-tw/2+tw*i/8,teethY+fh*0.075);ctx.stroke();}
-  /* lower jaw — opens with mouth */
-  const open=face.jaw*fh*0.16;
-  ctx.save();ctx.translate(nx,teethY+fh*0.07);ctx.rotate(open/Math.max(fw,1)*0.5);
-  ctx.fillStyle=boneFill;ctx.beginPath();
-  ctx.ellipse(0,open+fh*0.045,tw*0.46,fh*0.055,0,0,7);ctx.fill();
-  ctx.fillRect(-tw/2,open,tw,fh*0.05);
-  ctx.strokeStyle="rgba(90,70,160,.7)";
-  for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(-tw/2+tw*i/8,open);
-    ctx.lineTo(-tw/2+tw*i/8,open+fh*0.05);ctx.stroke();}
-  ctx.restore();ctx.restore();
+  ctx.shadowBlur=0;
+  /* inner cranial shading: darker lower vault, bright crown rim */
+  let rg=ctx.createRadialGradient(-0.12,-0.34,0.05,0,-0.18,0.55);
+  rg.addColorStop(0,"rgba(255,255,255,.35)");rg.addColorStop(.6,"rgba(190,170,230,.10)");
+  rg.addColorStop(1,"rgba(90,68,155,.28)");
+  ctx.fillStyle=rg;ctx.beginPath();ctx.ellipse(0,-0.20,0.42,0.32,0,0,7);ctx.fill();
+  /* sutures: coronal + sagittal, zigzag */
+  ctx.strokeStyle="rgba(96,74,160,.5)";ctx.lineWidth=0.006;
+  ctx.beginPath();
+  for(let i=0;i<=20;i++){const x=-0.36+0.72*i/20;
+    const y=-0.30+Math.sin(i*2.4)*0.008+Math.abs(x)*0.10;
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();
+  ctx.beginPath();
+  for(let i=0;i<=16;i++){const y=-0.50+0.20*i/16;
+    const x=Math.sin(i*2.7)*0.007+(yawS*0.02);
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();
+  /* temporal lines */
+  [-1,1].forEach(s=>{ctx.beginPath();
+    ctx.moveTo(s*0.40,-0.10);ctx.quadraticCurveTo(s*0.36,0.02,s*0.38,0.10);ctx.stroke();});
+  /* brow ridge */
+  ctx.fillStyle="rgba(250,248,255,.95)";ctx.beginPath();
+  ctx.ellipse(yawS*0.03,-0.055,0.30,0.045,0,0,7);ctx.fill();
+  /* eye orbits: deep, rounded-rectangular, inner shadow + rim light */
+  [-1,1].forEach(s=>{
+    const ex=s*0.165+yawS*0.035,ey=0.015;
+    const og=ctx.createRadialGradient(ex,ey,0.01,ex,ey,0.115);
+    og.addColorStop(0,"rgba(5,2,18,1)");og.addColorStop(.75,"rgba(18,9,42,.98)");
+    og.addColorStop(1,"rgba(70,52,130,.85)");
+    ctx.fillStyle=og;ctx.beginPath();
+    ctx.ellipse(ex,ey,0.098,0.088,s*0.12,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(255,255,255,.85)";ctx.lineWidth=0.010;
+    ctx.beginPath();ctx.ellipse(ex,ey,0.102,0.092,s*0.12,Math.PI*1.05,Math.PI*1.85);ctx.stroke();
+    ctx.strokeStyle="rgba(110,88,175,.6)";ctx.lineWidth=0.007;
+    ctx.beginPath();ctx.ellipse(ex,ey,0.104,0.094,s*0.12,Math.PI*0.1,Math.PI*0.8);ctx.stroke();
+  });
+  /* nasal bones + pyriform aperture */
+  ctx.fillStyle="rgba(248,246,255,.95)";ctx.beginPath();
+  ctx.moveTo(yawS*0.035-0.028,-0.03);ctx.lineTo(yawS*0.035+0.028,-0.03);
+  ctx.lineTo(yawS*0.035+0.016,0.07);ctx.lineTo(yawS*0.035-0.016,0.07);ctx.closePath();ctx.fill();
+  ctx.fillStyle=dark;ctx.beginPath();
+  const nx=yawS*0.035;
+  ctx.moveTo(nx,0.055);
+  ctx.bezierCurveTo(nx+0.045,0.10,nx+0.058,0.16,nx+0.040,0.205);
+  ctx.bezierCurveTo(nx+0.02,0.23,nx-0.02,0.23,nx-0.040,0.205);
+  ctx.bezierCurveTo(nx-0.058,0.16,nx-0.045,0.10,nx,0.055);
+  ctx.fill();
+  ctx.strokeStyle="rgba(255,255,255,.7)";ctx.lineWidth=0.006;ctx.stroke();
+  /* cheekbones + zygomatic arches */
+  [-1,1].forEach(s=>{
+    ctx.fillStyle="rgba(246,243,255,.96)";ctx.beginPath();
+    ctx.ellipse(s*0.315+yawS*0.02,0.145,0.085,0.062,s*0.35,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(250,248,255,.95)";ctx.lineWidth=0.020;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(s*0.30,0.17);
+    ctx.quadraticCurveTo(s*0.435,0.13,s*0.415,0.045);ctx.stroke();
+    ctx.strokeStyle="rgba(100,78,165,.45)";ctx.lineWidth=0.007;
+    ctx.beginPath();ctx.moveTo(s*0.30,0.185);
+    ctx.quadraticCurveTo(s*0.42,0.145,s*0.405,0.06);ctx.stroke();
+    // infraorbital shadow
+    ctx.fillStyle="rgba(95,72,160,.30)";ctx.beginPath();
+    ctx.ellipse(s*0.20,0.135,0.075,0.035,s*0.2,0,7);ctx.fill();
+  });
+  /* maxilla + upper teeth (individual, varied) */
+  ctx.fillStyle="rgba(240,236,252,.96)";ctx.beginPath();
+  ctx.moveTo(nx-0.185,0.235);ctx.quadraticCurveTo(nx,0.27,nx+0.185,0.235);
+  ctx.lineTo(nx+0.165,0.345);ctx.quadraticCurveTo(nx,0.375,nx-0.165,0.345);
+  ctx.closePath();ctx.fill();
+  const toothW=0.33/10;
+  for(let i=0;i<10;i++){
+    const tx=nx-0.165+toothW*i, edge=Math.abs(i-4.5)/4.5;
+    const th=0.062-edge*0.016, ty=0.335+edge*0.012;
+    const tg=ctx.createLinearGradient(tx,ty,tx,ty+th);
+    tg.addColorStop(0,"rgba(255,255,255,.98)");tg.addColorStop(1,"rgba(205,194,238,.96)");
+    ctx.fillStyle=tg;ctx.beginPath();
+    ctx.moveTo(tx+0.002,ty);ctx.lineTo(tx+toothW-0.002,ty);
+    ctx.lineTo(tx+toothW-0.004,ty+th);ctx.quadraticCurveTo(tx+toothW/2,ty+th+0.008,tx+0.004,ty+th);
+    ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(105,84,170,.55)";ctx.lineWidth=0.0035;ctx.stroke();}
+  /* mandible: U-shaped jaw, ramus up to ears, chin, lower teeth; opens with jaw */
+  const open=Math.max(0,Math.min(1,face.jaw))*0.085;
+  ctx.save();ctx.translate(nx,0.30);ctx.rotate(open*0.55);
+  ctx.fillStyle=boneGrad;ctx.beginPath();
+  ctx.moveTo(-0.30,-0.16);                       // left ramus top (condyle)
+  ctx.bezierCurveTo(-0.335,-0.02,-0.32,0.08,-0.26,0.145); // jaw angle
+  ctx.bezierCurveTo(-0.18,0.20,-0.08,0.225,0,0.225);      // chin bottom
+  ctx.bezierCurveTo(0.08,0.225,0.18,0.20,0.26,0.145);
+  ctx.bezierCurveTo(0.32,0.08,0.335,-0.02,0.30,-0.16);    // right ramus
+  ctx.lineTo(0.235,-0.13);
+  ctx.bezierCurveTo(0.25,0.0,0.235,0.075,0.19,0.115);
+  ctx.bezierCurveTo(0.12,0.155,-0.12,0.155,-0.19,0.115);
+  ctx.bezierCurveTo(-0.235,0.075,-0.25,0.0,-0.235,-0.13);
+  ctx.closePath();ctx.fill();
+  // chin bump + mental shading
+  ctx.fillStyle="rgba(255,255,255,.5)";ctx.beginPath();
+  ctx.ellipse(0,0.185+open*0.4,0.055,0.028,0,0,7);ctx.fill();
+  // lower teeth row
+  for(let i=0;i<10;i++){
+    const tx=-0.145+0.029*i,edge=Math.abs(i-4.5)/4.5,th=0.045-edge*0.010;
+    ctx.fillStyle="rgba(250,248,255,.97)";ctx.beginPath();
+    ctx.moveTo(tx+0.002,0.115);ctx.lineTo(tx+0.027,0.115);
+    ctx.lineTo(tx+0.025,0.115-th);ctx.quadraticCurveTo(tx+0.0145,0.108-th,tx+0.004,0.115-th);
+    ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(105,84,170,.5)";ctx.lineWidth=0.003;ctx.stroke();}
+  ctx.restore();
+  /* cracks + bone grain */
+  ctx.strokeStyle="rgba(96,74,160,.45)";ctx.lineWidth=0.005;
+  ctx.beginPath();ctx.moveTo(-0.26,-0.42);ctx.lineTo(-0.19,-0.33);ctx.lineTo(-0.24,-0.25);
+  ctx.lineTo(-0.17,-0.19);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0.30,-0.36);ctx.lineTo(0.25,-0.28);ctx.lineTo(0.31,-0.21);ctx.stroke();
+  ctx.fillStyle="rgba(120,98,185,.20)";
+  for(let i=0;i<130;i++){
+    const a=(i*137.5)%360*Math.PI/180,r=0.08+((i*53)%100)/100*0.34;
+    const x=Math.cos(a)*r,y=-0.16+Math.sin(a)*r*0.95;
+    if(y<0.24)ctx.fillRect(x,y,0.006,0.006);}
+  ctx.restore();
+}
+
+
+function drawSkull(){
+  if(!face)return;
+  const imgF=skullFront.complete&&skullFront.naturalWidth?skullFront:null;
+  const imgS=skullSide.complete&&skullSide.naturalWidth?skullSide:null;
+  if(!imgF){drawSkullVector();return;}
+  const eyeMid=face.eyeMid||face.center;
+  const yawS=Math.max(-1,Math.min(1,face.yaw/55));
+  const imgH=face.h*1.24;
+  const sideMix=imgS?Math.max(0,Math.min(1,(Math.abs(face.yaw)-22)/26)):0;
+  ctx.save();
+  ctx.translate(eyeMid.x,eyeMid.y);
+  ctx.rotate(face.roll*Math.PI/180);
+  ctx.globalCompositeOperation="screen";
+  function drawImg(img,alpha,flip,eyeFrac,splitFrac){
+    if(alpha<=0.01)return;
+    const w=imgH*img.naturalWidth/img.naturalHeight;
+    const top=-imgH*eyeFrac;
+    ctx.save();ctx.globalAlpha=alpha;
+    if(flip)ctx.scale(-1,1);
+    ctx.transform(1,0,yawS*0.10,1,0,0);
+    const jawDrop=Math.max(0,Math.min(1,face.jaw))*imgH*0.055;
+    // upper skull (above teeth line)
+    ctx.drawImage(img,0,0,img.naturalWidth,img.naturalHeight*splitFrac,
+      -w/2,top,w,imgH*splitFrac);
+    // mandible portion drops/rotates with jaw
+    ctx.save();ctx.translate(0,top+imgH*splitFrac);ctx.rotate(jawDrop/Math.max(w,1)*0.6*(flip?-1:1));
+    ctx.drawImage(img,0,img.naturalHeight*(splitFrac-0.035),
+      img.naturalWidth,img.naturalHeight*(1-splitFrac+0.035),
+      -w/2,-imgH*0.035+jawDrop,w,imgH*(1-splitFrac+0.035));
+    ctx.restore();ctx.restore();
+  }
+  // front view squashes with yaw, profile fades in when turning (like the reference)
+  ctx.save();ctx.scale(1-Math.abs(yawS)*0.35,1);
+  drawImg(imgF,0.96*(1-sideMix*0.85),false,0.40,0.735);ctx.restore();
+  if(imgS)drawImg(imgS,0.96*sideMix,face.yaw>0,0.34,0.72);
+  ctx.restore();
 }
 let smoke=[];
 function drawSmoke(){
@@ -294,7 +487,18 @@ function drawWindow(w){
   /* x-ray interior */
   if(mode!=="frame"){
     ctx.save();ctx.beginPath();ctx.rect(w.x,w.y,w.w,w.h);ctx.clip();
-    ctx.fillStyle="rgba(38,16,92,.42)";ctx.fillRect(w.x,w.y,w.w,w.h);
+    // radiograph film: inverted, desaturated, contrasty camera region
+    ctx.fillStyle="#0a0618";ctx.fillRect(w.x,w.y,w.w,w.h);
+    if(camOn&&video.readyState>=2){const tr=coverTransform();
+      ctx.save();ctx.filter="grayscale(1) invert(0.92) contrast(1.25) brightness(0.82)";
+      ctx.translate(W,0);ctx.scale(-1,1);
+      ctx.drawImage(video,tr.ox,tr.oy,tr.vw*tr.s,tr.vh*tr.s);ctx.restore();
+      ctx.fillStyle="rgba(76,40,160,.34)";ctx.fillRect(w.x,w.y,w.w,w.h);}
+    else ctx.fillStyle="rgba(38,16,92,.42)",ctx.fillRect(w.x,w.y,w.w,w.h);
+    const vg=ctx.createRadialGradient(w.x+w.w/2,w.y+w.h/2,Math.min(w.w,w.h)*0.25,
+      w.x+w.w/2,w.y+w.h/2,Math.max(w.w,w.h)*0.72);
+    vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(4,2,14,.55)");
+    ctx.fillStyle=vg;ctx.fillRect(w.x,w.y,w.w,w.h);
     if(mode==="xray"||mode==="clones"||mode==="wall"||mode==="moon"){
       drawSkull();hands.forEach(drawHandSkeleton);}
     if(mode==="boxes"){ctx.strokeStyle="#e9d5ff";ctx.lineWidth=2;
@@ -306,6 +510,8 @@ function drawWindow(w){
     if(mode==="face"&&face){ctx.fillStyle="rgba(233,213,255,.9)";
       face.pts.forEach((p,i)=>{if(i%2===0)ctx.fillRect(p.x-1,p.y-1,2,2);});}
     /* scanlines */
+    ctx.fillStyle="rgba(255,255,255,.07)";
+    for(let i=0;i<90;i++)ctx.fillRect(w.x+Math.random()*w.w,w.y+Math.random()*w.h,1.4,1.4);
     ctx.fillStyle="rgba(255,255,255,.05)";
     for(let y=w.y;y<w.y+w.h;y+=4)ctx.fillRect(w.x,y,w.w,1);
     ctx.restore();}
@@ -437,7 +643,7 @@ function frame(now){
   drawHandCursors();
   requestAnimationFrame(frame);
 }
-log("AORM X-RAY v1.0 boot OK — demo mode, enable camera");
+log("AORM X-RAY v1.2 boot OK — demo mode, enable camera");
 requestAnimationFrame(frame);
 </script>
 </body>
