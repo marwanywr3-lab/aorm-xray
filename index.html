@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AORM X-RAY // أشعة</title>
+<meta name="description" content="AORM X-RAY — نوافذ أشعة تفاعلية فوق الكاميرا تكشف جمجمة وعظام اليد. Interactive X-ray windows over your camera.">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#07050f;color:#efeaff;
+    font-family:"Segoe UI",Tahoma,Arial,sans-serif}
+  #stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+  .bar{position:fixed;left:0;right:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+    padding:10px 12px;z-index:10;pointer-events:none}
+  .bar>*{pointer-events:auto}
+  #topbar{top:0;background:linear-gradient(180deg,rgba(10,6,24,.88),transparent)}
+  #toolbar{bottom:0;justify-content:center;background:linear-gradient(0deg,rgba(10,6,24,.92),transparent);
+    padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .logo{font-family:Consolas,Menlo,monospace;font-weight:800;letter-spacing:1px;font-size:18px;
+    color:#fff;text-shadow:0 0 12px #a78bfa,0 0 30px #7c3aed}
+  .logo small{color:#c4b5fd;font-weight:400}
+  button{appearance:none;border:1px solid rgba(196,181,253,.55);background:rgba(30,20,60,.72);
+    color:#efeaff;border-radius:999px;padding:9px 15px;font-size:14px;cursor:pointer;
+    backdrop-filter:blur(6px);transition:.15s;font-family:inherit}
+  button:hover{background:rgba(76,45,160,.85);box-shadow:0 0 14px rgba(167,139,250,.55)}
+  button.on{background:#7c3aed;border-color:#ddd6fe;color:#fff;box-shadow:0 0 16px rgba(167,139,250,.9)}
+  button.rec{border-color:rgba(255,120,120,.7)}
+  button.rec.on{background:#b91c1c;border-color:#fecaca;animation:pulse 1s infinite}
+  @keyframes pulse{50%{box-shadow:0 0 22px rgba(239,68,68,.95)}}
+  #hint{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:9;pointer-events:none;
+    background:rgba(20,12,44,.78);border:1px solid rgba(196,181,253,.4);border-radius:999px;
+    padding:7px 16px;font-size:14px;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
+  #status{position:fixed;bottom:76px;left:12px;z-index:9;pointer-events:none;
+    font-family:Consolas,Menlo,monospace;font-size:12px;color:#c4b5fd;
+    background:rgba(12,8,28,.7);border-radius:10px;padding:7px 10px;direction:ltr;text-align:left}
+  #preview{position:fixed;inset:auto 12px 84px auto;z-index:20;display:none;max-width:min(340px,80vw);
+    background:rgba(16,10,36,.95);border:1px solid #a78bfa;border-radius:16px;padding:10px}
+  #preview video{width:100%;border-radius:10px;display:block}
+  #preview .row{display:flex;gap:8px;margin-top:8px}
+  #preview a{color:#fff;background:#7c3aed;border-radius:999px;padding:8px 14px;text-decoration:none;font-size:14px}
+  .spacer{flex:1}
+  @media(max-width:640px){.logo{font-size:15px}button{padding:8px 11px;font-size:13px}#status{display:none}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<video id="cam" playsinline muted style="display:none"></video>
+
+<div class="bar" id="topbar">
+  <div class="logo">AORM X-RAY <small>// أشعة</small></div>
+  <div class="spacer"></div>
+  <button id="btnCam">📷 تشغيل الكاميرا</button>
+  <button id="btnAdd">➕ نافذة أشعة</button>
+  <button id="btnShot">📸 صورة</button>
+  <button id="btnRec" class="rec">⏺ تسجيل</button>
+</div>
+
+<div id="hint">اقرص وثبّت ثم اسحب نافذة فوق وجهك أو يدك 🤏</div>
+<div id="status">AORM X-RAY v1.0 boot…</div>
+
+<div id="preview">
+  <video id="prevVideo" controls playsinline></video>
+  <div class="row"><a id="prevDl" href="#" download="aorm-xray.webm">⬇ تنزيل التسجيل</a>
+  <button id="prevClose">إغلاق</button></div>
+</div>
+
+<div class="bar" id="toolbar"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const canvas=$("stage"),ctx=canvas.getContext("2d"),video=$("cam");
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener("resize",resize);resize();
+
+const MODES=[["xray","☠️ X-ray"],["frame","🖼 Frame"],["boxes","▦ Boxes"],["smoke","💨 Smoke"],
+  ["face","🕸 Face"],["moon","🌙 Moon"],["clones","👥 Clones"],["wall","🧱 Wall"]];
+let mode="xray";
+const toolbar=$("toolbar");
+MODES.forEach(([id,label])=>{const b=document.createElement("button");b.textContent=label;
+  b.dataset.mode=id;if(id===mode)b.classList.add("on");
+  b.onclick=()=>setMode(id);toolbar.appendChild(b);});
+function setMode(id){mode=id;document.querySelectorAll("#toolbar button").forEach(b=>
+  b.classList.toggle("on",b.dataset.mode===id));
+  if(id==="clones")layoutClones(); if(id==="wall")layoutWall();
+  log("mode: "+id);}
+
+/* ---------- windows ---------- */
+let winSeq=0;
+let windows=[];
+function addWindow(x,y,w,h){const win={id:++winSeq,
+  x:x??W*0.34,y:y??H*0.18,w:w??Math.min(340,W*0.42),h:h??Math.min(340,H*0.5)};
+  windows.push(win);return win;}
+addWindow();
+function layoutClones(){const base=windows[0]||addWindow();windows=[base];
+  for(let i=1;i<4;i++)windows.push({id:++winSeq,x:base.x+(i%2)*(base.w+18),
+    y:base.y+Math.floor(i/2)*(base.h+18),w:base.w,h:base.h});clampWindows();}
+function layoutWall(){windows=[];const cols=W>760?3:2,rows=2,m=26,g=14;
+  const w=(W-m*2-g*(cols-1))/cols,h=(H-190-g*(rows-1))/rows;
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)
+    windows.push({id:++winSeq,x:m+c*(w+g),y:96+r*(h+g),w,h});}
+function clampWindows(){windows.forEach(w=>{w.w=Math.max(90,Math.min(w.w,W));
+  w.h=Math.max(90,Math.min(w.h,H));w.x=Math.max(-w.w+50,Math.min(w.x,W-50));
+  w.y=Math.max(0,Math.min(w.y,H-50));});}
+$("btnAdd").onclick=()=>{addWindow(W*0.15+Math.random()*W*0.3,H*0.2+Math.random()*H*0.2);log("window added");};
+
+/* ---------- tracking state ---------- */
+let face=null;           // {pts:[{x,y}],yaw,pitch,roll,jaw,box}
+let hands=[];            // [{pts:[{x,y}],pinch}]
+let camOn=false,stream=null,demoT=0;
+const HAND_LINKS=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function coverTransform(){const vw=video.videoWidth||1280,vh=video.videoHeight||720;
+  const s=Math.max(W/vw,H/vh);return{s,ox:(W-vw*s)/2,oy:(H-vh*s)/2,vw,vh};}
+function mapPt(p){const t=coverTransform();   // mirrored
+  return{x:W-(t.ox+p.x*t.vw*t.s),y:t.oy+p.y*t.vh*t.s};}
+
+function processFace(lm){
+  const pts=lm.map(mapPt);
+  const nose=pts[1],lEye=pts[33],rEye=pts[263],chin=pts[152],fore=pts[10];
+  const upLip=pts[13],loLip=pts[14];
+  const eyeMid={x:(lEye.x+rEye.x)/2,y:(lEye.y+rEye.y)/2};
+  const faceW=Math.hypot(rEye.x-lEye.x,rEye.y-lEye.y)*2.1;
+  const yaw=Math.max(-60,Math.min(60,(nose.x-eyeMid.x)/Math.max(faceW,1)*140));
+  const pitch=Math.max(-45,Math.min(45,((nose.y-eyeMid.y)/Math.max(faceW,1)-0.32)*120));
+  const roll=Math.atan2(rEye.y-lEye.y,rEye.x-lEye.x)*180/Math.PI;
+  const jaw=Math.max(0,Math.min(1,(loLip.y-upLip.y)/Math.max(faceW*0.16,1)));
+  let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+  pts.forEach(p=>{minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
+    minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);});
+  face={pts,yaw,pitch,roll,jaw,box:{x:minX,y:minY,w:maxX-minX,h:maxY-minY},
+    center:{x:(minX+maxX)/2,y:(minY+maxY)/2},w:maxX-minX,h:maxY-minY};
+}
+function processHands(list){
+  hands=(list||[]).map(lm=>{const pts=lm.map(mapPt);
+    const d=Math.hypot(pts[4].x-pts[8].x,pts[4].y-pts[8].y);
+    const span=Math.hypot(pts[0].x-pts[9].x,pts[0].y-pts[9].y)||1;
+    return{pts,pinch:d/span<0.34,pinchPt:{x:(pts[4].x+pts[8].x)/2,y:(pts[4].y+pts[8].y)/2}};});
+}
+
+/* demo fallback: animated silhouette so the page works without camera */
+function demoState(t){
+  const cx=W/2+Math.sin(t*0.7)*W*0.06,cy=H*0.42+Math.sin(t*1.1)*12,fw=Math.min(W,H)*0.34;
+  const pts=[];for(let i=0;i<468;i++){const a=i/468*Math.PI*2;
+    pts.push({x:cx+Math.cos(a)*fw*0.42,y:cy+Math.sin(a)*fw*0.55});}
+  face={pts,yaw:Math.sin(t*0.7)*28,pitch:Math.sin(t*1.1)*10,roll:Math.sin(t*0.5)*6,
+    jaw:(Math.sin(t*2.2)+1)/2*0.7,box:{x:cx-fw*0.42,y:cy-fw*0.55,w:fw*0.84,h:fw*1.1},
+    center:{x:cx,y:cy},w:fw*0.84,h:fw*1.1};
+  const hx=W*0.72+Math.sin(t*1.4)*40,hy=H*0.62+Math.cos(t*1.7)*30,s=fw*0.16;
+  const hp=[[0,1.6],[-.5,1],[-.8,.5],[-1,0],[-1.1,-.5],[-.55,.2],[-.6,-.5],[-.62,-1.1],[-.62,-1.6],
+    [-.18,.15],[-.18,-.6],[-.18,-1.25],[-.18,-1.8],[.2,.15],[.2,-.55],[.2,-1.15],[.2,-1.65],
+    [.55,.3],[.62,-.3],[.66,-.85],[.68,-1.3]].map(([a,b])=>({x:hx+a*s,y:hy+b*s}));
+  hands=[{pts:hp,pinch:false,pinchPt:hp[8]}];
+}
+
+/* ---------- camera + mediapipe ---------- */
+let faceMesh=null,handTracker=null,sending=false;
+function initTrackers(){
+  try{
+    if(window.FaceMesh){faceMesh=new FaceMesh({locateFile:f=>
+      "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/"+f});
+      faceMesh.setOptions({maxNumFaces:1,refineLandmarks:true,
+        minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+      faceMesh.onResults(r=>{if(r.multiFaceLandmarks&&r.multiFaceLandmarks[0])
+        processFace(r.multiFaceLandmarks[0]);else face=null;});}
+    if(window.Hands){handTracker=new Hands({locateFile:f=>
+      "https://cdn.jsdelivr.net/npm/@mediapipe/hands/"+f});
+      handTracker.setOptions({maxNumHands:2,modelComplexity:1,
+        minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+      handTracker.onResults(r=>processHands(r.multiHandLandmarks));}
+  }catch(e){log("tracker init failed, demo mode");}
+}
+async function pump(){if(!camOn)return;
+  if(!sending&&video.readyState>=2){sending=true;
+    try{if(faceMesh)await faceMesh.send({image:video});
+        if(handTracker)await handTracker.send({image:video});}
+    catch(e){} sending=false;}
+  requestAnimationFrame(pump);}
+$("btnCam").onclick=async()=>{
+  if(camOn){stream.getTracks().forEach(t=>t.stop());camOn=false;stream=null;
+    $("btnCam").textContent="📷 تشغيل الكاميرا";$("btnCam").classList.remove("on");
+    log("camera off — demo mode");return;}
+  try{stream=await navigator.mediaDevices.getUserMedia(
+      {video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject=stream;await video.play();camOn=true;
+    if(!faceMesh&&!handTracker)initTrackers();
+    $("btnCam").textContent="📷 إيقاف الكاميرا";$("btnCam").classList.add("on");
+    log("camera on");pump();
+  }catch(e){log("camera denied — demo mode");
+    $("hint").textContent="الكاميرا غير متاحة، وضع تجريبي: اسحب النافذة فوق الوجه 👻";}
+};
+
+/* ---------- drawing ---------- */
+function log(m){$("status").textContent="> "+m;}
+function drawBackground(t){
+  if(camOn&&video.readyState>=2){const tr=coverTransform();
+    ctx.save();ctx.translate(W,0);ctx.scale(-1,1);
+    ctx.drawImage(video,tr.ox,tr.oy,tr.vw*tr.s,tr.vh*tr.s);ctx.restore();}
+  else{const g=ctx.createRadialGradient(W/2,H*0.4,60,W/2,H/2,Math.max(W,H)*0.75);
+    g.addColorStop(0,"#241447");g.addColorStop(1,"#07050f");
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle="rgba(167,139,250,.13)";ctx.lineWidth=1;
+    for(let x=0;x<W;x+=44){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<H;y+=44){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+    if(face){ctx.fillStyle="rgba(196,181,253,.20)";
+      ctx.beginPath();ctx.ellipse(face.center.x,face.center.y,face.w*0.52,face.h*0.58,0,0,7);ctx.fill();
+      ctx.fillStyle="rgba(20,12,44,.85)";
+      [-0.18,0.18].forEach(o=>{ctx.beginPath();
+        ctx.ellipse(face.center.x+o*face.w,face.center.y-face.h*0.08,face.w*0.055,face.h*0.035,0,0,7);ctx.fill();});
+      ctx.strokeStyle="rgba(20,12,44,.85)";ctx.lineWidth=3;ctx.beginPath();
+      ctx.arc(face.center.x,face.center.y+face.h*0.18,face.w*0.16,0.15*Math.PI,0.85*Math.PI);ctx.stroke();}
+  }
+  if(mode==="moon"){ctx.fillStyle="rgba(8,10,40,.45)";ctx.fillRect(0,0,W,H);
+    const mx=W*0.85,my=H*0.16;ctx.save();ctx.shadowColor="#e0e7ff";ctx.shadowBlur=46;
+    ctx.fillStyle="#f5f3ff";ctx.beginPath();ctx.arc(mx,my,34,0,7);ctx.fill();
+    ctx.shadowBlur=0;ctx.fillStyle="rgba(8,10,40,.9)";ctx.beginPath();
+    ctx.arc(mx+15,my-8,30,0,7);ctx.fill();ctx.restore();
+    ctx.fillStyle="#fff";for(let i=0;i<70;i++){const sx=(i*173)%W,sy=(i*97)%(H*0.6);
+      ctx.globalAlpha=0.35+0.6*Math.abs(Math.sin(t*2+i));ctx.fillRect(sx,sy,2,2);}
+    ctx.globalAlpha=1;}
+}
+function bone(x1,y1,x2,y2,w){ctx.strokeStyle="rgba(245,243,255,.95)";ctx.lineWidth=w;
+  ctx.lineCap="round";ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  ctx.fillStyle="#fff";[ [x1,y1],[x2,y2] ].forEach(([x,y])=>{
+    ctx.beginPath();ctx.arc(x,y,w*0.85,0,7);ctx.fill();});}
+function drawHandSkeleton(h){
+  ctx.save();ctx.shadowColor="#a78bfa";ctx.shadowBlur=13;
+  const s=Math.max(3,Math.hypot(h.pts[0].x-h.pts[9].x,h.pts[0].y-h.pts[9].y)*0.045);
+  HAND_LINKS.forEach(([a,b])=>bone(h.pts[a].x,h.pts[a].y,h.pts[b].x,h.pts[b].y,s));
+  ctx.restore();}
+function drawSkull(){
+  if(!face)return;const{cx,cy}={cx:face.center.x,cy:face.center.y};
+  const fw=face.w,fh=face.h,yawS=face.yaw/60;
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(face.roll*Math.PI/180);
+  ctx.transform(1,0,yawS*0.22,1,0,0);
+  ctx.shadowColor="#c4b5fd";ctx.shadowBlur=22;
+  const boneFill="rgba(248,247,255,.93)",dark="rgba(24,14,52,.96)";
+  /* cranium */
+  ctx.fillStyle=boneFill;ctx.beginPath();
+  ctx.ellipse(yawS*fw*0.05,-fh*0.10,fw*0.40,fh*0.40,0,0,7);ctx.fill();
+  /* cheek / upper jaw block */
+  ctx.beginPath();ctx.ellipse(yawS*fw*0.06,fh*0.20,fw*0.30,fh*0.20,0,0,7);ctx.fill();
+  ctx.shadowBlur=0;
+  /* eye sockets */
+  ctx.fillStyle=dark;[-0.17,0.17].forEach(o=>{ctx.beginPath();
+    ctx.ellipse((o+yawS*0.05)*fw,-fh*0.05,fw*0.105,fh*0.095,0,0,7);ctx.fill();});
+  /* nasal cavity */
+  ctx.beginPath();const nx=yawS*fw*0.06;
+  ctx.moveTo(nx,fh*0.04);ctx.lineTo(nx-fw*0.055,fh*0.17);ctx.lineTo(nx+fw*0.055,fh*0.17);
+  ctx.closePath();ctx.fill();
+  /* cracks */
+  ctx.strokeStyle="rgba(90,70,160,.55)";ctx.lineWidth=Math.max(1,fw*0.006);
+  ctx.beginPath();ctx.moveTo(-fw*0.2,-fh*0.38);ctx.lineTo(-fw*0.12,-fh*0.26);
+  ctx.lineTo(-fw*0.18,-fh*0.17);ctx.stroke();
+  /* upper teeth */
+  const teethY=fh*0.30,tw=fw*0.34;
+  ctx.fillStyle=boneFill;ctx.fillRect(nx-tw/2,teethY,tw,fh*0.075);
+  ctx.strokeStyle="rgba(90,70,160,.7)";ctx.lineWidth=1;
+  for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(nx-tw/2+tw*i/8,teethY);
+    ctx.lineTo(nx-tw/2+tw*i/8,teethY+fh*0.075);ctx.stroke();}
+  /* lower jaw — opens with mouth */
+  const open=face.jaw*fh*0.16;
+  ctx.save();ctx.translate(nx,teethY+fh*0.07);ctx.rotate(open/Math.max(fw,1)*0.5);
+  ctx.fillStyle=boneFill;ctx.beginPath();
+  ctx.ellipse(0,open+fh*0.045,tw*0.46,fh*0.055,0,0,7);ctx.fill();
+  ctx.fillRect(-tw/2,open,tw,fh*0.05);
+  ctx.strokeStyle="rgba(90,70,160,.7)";
+  for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(-tw/2+tw*i/8,open);
+    ctx.lineTo(-tw/2+tw*i/8,open+fh*0.05);ctx.stroke();}
+  ctx.restore();ctx.restore();
+}
+let smoke=[];
+function drawSmoke(){
+  hands.forEach(h=>[4,8,12,16,20].forEach(i=>{
+    if(Math.random()<0.6)smoke.push({x:h.pts[i].x,y:h.pts[i].y,
+      vx:(Math.random()-0.5)*0.7,vy:-0.6-Math.random(),r:6+Math.random()*14,life:1});}));
+  smoke=smoke.filter(p=>p.life>0);
+  smoke.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.r+=0.35;p.life-=0.016;
+    const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);
+    g.addColorStop(0,`rgba(216,200,255,${0.30*p.life})`);g.addColorStop(1,"rgba(150,120,255,0)");
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();});
+}
+function telemetry(w){
+  const range=face?Math.round(9000/Math.max(face.w,40)*10)/10:0;
+  return[`WIN-${String(w.id).padStart(2,"0")}  ${Math.round(w.w)}×${Math.round(w.h)}px`,
+    face?`yaw ${face.yaw.toFixed(1)}° pitch ${face.pitch.toFixed(1)}° roll ${face.roll.toFixed(1)}°`:"no face",
+    face?`range ~${range}cm  jaw ${Math.round(face.jaw*100)}%`:"range --"];
+}
+function drawWindow(w){
+  /* x-ray interior */
+  if(mode!=="frame"){
+    ctx.save();ctx.beginPath();ctx.rect(w.x,w.y,w.w,w.h);ctx.clip();
+    ctx.fillStyle="rgba(38,16,92,.42)";ctx.fillRect(w.x,w.y,w.w,w.h);
+    if(mode==="xray"||mode==="clones"||mode==="wall"||mode==="moon"){
+      drawSkull();hands.forEach(drawHandSkeleton);}
+    if(mode==="boxes"){ctx.strokeStyle="#e9d5ff";ctx.lineWidth=2;
+      if(face)ctx.strokeRect(face.box.x,face.box.y,face.box.w,face.box.h);
+      hands.forEach(h=>{let a=[1e9,1e9,-1e9,-1e9];h.pts.forEach(p=>{
+        a[0]=Math.min(a[0],p.x);a[1]=Math.min(a[1],p.y);
+        a[2]=Math.max(a[2],p.x);a[3]=Math.max(a[3],p.y);});
+        ctx.strokeRect(a[0],a[1],a[2]-a[0],a[3]-a[1]);});}
+    if(mode==="face"&&face){ctx.fillStyle="rgba(233,213,255,.9)";
+      face.pts.forEach((p,i)=>{if(i%2===0)ctx.fillRect(p.x-1,p.y-1,2,2);});}
+    /* scanlines */
+    ctx.fillStyle="rgba(255,255,255,.05)";
+    for(let y=w.y;y<w.y+w.h;y+=4)ctx.fillRect(w.x,y,w.w,1);
+    ctx.restore();}
+  /* ruler border + corner brackets */
+  ctx.save();ctx.strokeStyle="rgba(233,213,255,.95)";ctx.lineWidth=1.6;
+  ctx.shadowColor="#a78bfa";ctx.shadowBlur=8;
+  ctx.strokeRect(w.x,w.y,w.w,w.h);ctx.shadowBlur=0;
+  ctx.strokeStyle="rgba(196,181,253,.8)";ctx.lineWidth=1;
+  for(let x=w.x+10;x<w.x+w.w-4;x+=10){const L=(Math.round(x-w.x)%50===0)?11:6;
+    ctx.beginPath();ctx.moveTo(x,w.y);ctx.lineTo(x,w.y+L);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x,w.y+w.h);ctx.lineTo(x,w.y+w.h-L);ctx.stroke();}
+  for(let y=w.y+10;y<w.y+w.h-4;y+=10){const L=(Math.round(y-w.y)%50===0)?11:6;
+    ctx.beginPath();ctx.moveTo(w.x,y);ctx.lineTo(w.x+L,y);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(w.x+w.w,y);ctx.lineTo(w.x+w.w-L,y);ctx.stroke();}
+  ctx.strokeStyle="#fff";ctx.lineWidth=3;const c=22;
+  [[w.x,w.y,1,1],[w.x+w.w,w.y,-1,1],[w.x,w.y+w.h,1,-1],[w.x+w.w,w.y+w.h,-1,-1]]
+    .forEach(([x,y,sx,sy])=>{ctx.beginPath();ctx.moveTo(x+sx*c,y);ctx.lineTo(x,y);
+      ctx.lineTo(x,y+sy*c);ctx.stroke();});
+  /* delete + duplicate handles */
+  ctx.fillStyle="rgba(185,28,28,.92)";ctx.beginPath();
+  ctx.arc(w.x+w.w-14,w.y+14,10,0,7);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="bold 12px Arial";ctx.textAlign="center";
+  ctx.fillText("✕",w.x+w.w-14,w.y+18);
+  ctx.fillStyle="rgba(124,58,237,.92)";ctx.beginPath();
+  ctx.arc(w.x+w.w-40,w.y+14,10,0,7);ctx.fill();
+  ctx.fillStyle="#fff";ctx.fillText("⧉",w.x+w.w-40,w.y+18);
+  /* telemetry */
+  ctx.font="11px Consolas,monospace";ctx.textAlign="left";ctx.direction="ltr";
+  const lines=telemetry(w);
+  ctx.fillStyle="rgba(12,6,30,.72)";ctx.fillRect(w.x+6,w.y+w.h-52,Math.min(w.w-12,250),46);
+  ctx.fillStyle="#e9d5ff";lines.forEach((l,i)=>ctx.fillText(l,w.x+11,w.y+w.h-37+i*14));
+  ctx.restore();
+}
+function drawHandCursors(){
+  hands.forEach(h=>{const p=h.pinchPt;
+    ctx.save();ctx.strokeStyle=h.pinch?"#fff":"rgba(196,181,253,.85)";ctx.lineWidth=2;
+    ctx.shadowColor="#a78bfa";ctx.shadowBlur=10;
+    ctx.beginPath();ctx.arc(p.x,p.y,h.pinch?13:18,0,7);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(p.x-24,p.y);ctx.lineTo(p.x-8,p.y);
+    ctx.moveTo(p.x+8,p.y);ctx.lineTo(p.x+24,p.y);ctx.stroke();ctx.restore();});
+}
+
+/* pinch gesture: hold to grab/create, drag, release */
+let pinchState=null;
+function handlePinch(now){
+  const h=hands.find(x=>x.pinch);
+  if(h&&!pinchState)pinchState={since:now,x:h.pinchPt.x,y:h.pinchPt.y,win:null,active:false};
+  if(h&&pinchState){
+    if(!pinchState.active&&now-pinchState.since>380){
+      pinchState.active=true;
+      const inside=[...windows].reverse().find(w=>
+        h.pinchPt.x>w.x&&h.pinchPt.x<w.x+w.w&&h.pinchPt.y>w.y&&h.pinchPt.y<w.y+w.h);
+      if(inside){pinchState.win=inside;pinchState.dx=h.pinchPt.x-inside.x;
+        pinchState.dy=h.pinchPt.y-inside.y;log("pinch grab WIN-"+inside.id);}
+      else{pinchState.win=addWindow(h.pinchPt.x,h.pinchPt.y,120,120);
+        pinchState.create=true;pinchState.sx=h.pinchPt.x;pinchState.sy=h.pinchPt.y;
+        log("pinch create window");}
+    }
+    if(pinchState.active&&pinchState.win){const w=pinchState.win;
+      if(pinchState.create){w.x=Math.min(pinchState.sx,h.pinchPt.x);
+        w.y=Math.min(pinchState.sy,h.pinchPt.y);
+        w.w=Math.max(90,Math.abs(h.pinchPt.x-pinchState.sx));
+        w.h=Math.max(90,Math.abs(h.pinchPt.y-pinchState.sy));}
+      else{w.x=h.pinchPt.x-pinchState.dx;w.y=h.pinchPt.y-pinchState.dy;}
+      clampWindows();}
+  }
+  if(!h)pinchState=null;
+}
+
+/* pointer drag / resize */
+let drag=null;
+canvas.addEventListener("pointerdown",e=>{
+  const x=e.clientX,y=e.clientY;
+  for(let i=windows.length-1;i>=0;i--){const w=windows[i];
+    if(Math.hypot(x-(w.x+w.w-14),y-(w.y+14))<16){windows.splice(i,1);log("window deleted");return;}
+    if(Math.hypot(x-(w.x+w.w-40),y-(w.y+14))<16){
+      windows.push({id:++winSeq,x:w.x+26,y:w.y+26,w:w.w,h:w.h});clampWindows();return;}
+    if(Math.abs(x-(w.x+w.w))<26&&Math.abs(y-(w.y+w.h))<26){
+      drag={win:w,kind:"resize"};canvas.setPointerCapture(e.pointerId);return;}
+    if(x>w.x&&x<w.x+w.w&&y>w.y&&y<w.y+w.h){
+      drag={win:w,kind:"move",dx:x-w.x,dy:y-w.y};
+      windows.splice(i,1);windows.push(w);
+      canvas.setPointerCapture(e.pointerId);return;}}
+});
+canvas.addEventListener("pointermove",e=>{if(!drag)return;const w=drag.win;
+  if(drag.kind==="move"){w.x=e.clientX-drag.dx;w.y=e.clientY-drag.dy;}
+  else{w.w=e.clientX-w.x;w.h=e.clientY-w.y;}clampWindows();});
+["pointerup","pointercancel"].forEach(ev=>canvas.addEventListener(ev,()=>drag=null));
+canvas.addEventListener("dblclick",e=>{addWindow(e.clientX-110,e.clientY-110,220,220);});
+
+/* screenshot + record composite */
+$("btnShot").onclick=()=>{const a=document.createElement("a");
+  a.download="aorm-xray-"+Date.now()+".png";a.href=canvas.toDataURL("image/png");a.click();};
+let recorder=null,chunks=[],recStart=0,recTimer=null;
+$("btnRec").onclick=()=>{
+  if(recorder&&recorder.state!=="inactive"){recorder.stop();return;}
+  try{const stream=canvas.captureStream(30);
+    const mime=["video/mp4","video/webm;codecs=vp9","video/webm"]
+      .find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||"";
+    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    chunks=[];recorder.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+    recorder.onstop=()=>{clearInterval(recTimer);
+      $("btnRec").textContent="⏺ تسجيل";$("btnRec").classList.remove("on");
+      const type=recorder.mimeType||"video/webm";
+      const blob=new Blob(chunks,{type}),url=URL.createObjectURL(blob);
+      $("prevVideo").src=url;const dl=$("prevDl");dl.href=url;
+      dl.download="aorm-xray-"+Date.now()+(type.includes("mp4")?".mp4":".webm");
+      $("preview").style.display="block";log("recording ready");};
+    recorder.start(250);recStart=Date.now();
+    $("btnRec").classList.add("on");
+    recTimer=setInterval(()=>{const s=Math.floor((Date.now()-recStart)/1000);
+      $("btnRec").textContent="⏹ إيقاف "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0");},250);
+    log("recording composite…");
+  }catch(e){log("record unsupported in this browser");}
+};
+$("prevClose").onclick=()=>$("preview").style.display="none";
+
+/* main loop */
+function frame(now){
+  const t=now/1000;demoT=t;
+  if(!camOn)demoState(t);
+  handlePinch(now);
+  ctx.clearRect(0,0,W,H);
+  drawBackground(t);
+  if(mode==="smoke")drawSmoke();
+  if(mode==="face"&&face){ctx.fillStyle="rgba(233,213,255,.55)";
+    face.pts.forEach((p,i)=>{if(i%3===0)ctx.fillRect(p.x-1,p.y-1,2,2);});}
+  windows.forEach(drawWindow);
+  drawHandCursors();
+  requestAnimationFrame(frame);
+}
+log("AORM X-RAY v1.0 boot OK — demo mode, enable camera");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
